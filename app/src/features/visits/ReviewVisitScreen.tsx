@@ -108,6 +108,10 @@ export function ReviewVisitScreen() {
                 next[index] = 'failed';
                 return next;
             });
+            if (err?.response?.status === 422 && err?.response?.data?.error === 'GALLERY_UPLOAD_REJECTED') {
+                Alert.alert('Upload Rejected', 'Photos must be taken with the device camera. Gallery uploads are not allowed.');
+                return;
+            }
             // Queue for background retry via SyncService
             const user = useAuthStore.getState().user;
             const deviceId = await getDeviceId();

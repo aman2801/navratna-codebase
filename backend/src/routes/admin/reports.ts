@@ -1,6 +1,6 @@
 import { Router, Request, Response } from 'express';
-import { query } from '../../db';
-import { getScopeFilter } from '../../middleware/scopeFilter';
+import { query, queryOne } from '../../db';
+import { getScopeFilter, isInManagerScope } from '../../middleware/scopeFilter';
 import { getConfigInt } from '../../utils/configHelper';
 import { getCurrentMonthIST } from '../../utils/dateUtils';
 
@@ -84,6 +84,18 @@ router.get('/attendance', async (req: Request, res: Response) => {
   // If a specific userId or employeeId is requested, return per-day records
   const employeeId = req.query.employeeId as string | undefined;
   if (userId || employeeId) {
+    // Scope check: ensure the requested user belongs to the manager's team
+    const targetUser = await queryOne(
+      userId
+        ? 'SELECT manager_id FROM users WHERE id = ?'
+        : 'SELECT manager_id FROM users WHERE employee_id = ? LIMIT 1',
+      [userId || employeeId!]
+    ) as { manager_id: string | null } | null;
+    if (targetUser && !isInManagerScope(req.user, targetUser.manager_id)) {
+      res.status(403).json({ error: 'User is not in your team' });
+      return;
+    }
+
     const userFilter = userId
       ? 'a.user_id = ?'
       : 'a.user_id = (SELECT id FROM users WHERE employee_id = ? LIMIT 1)';

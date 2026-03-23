@@ -30,13 +30,70 @@ router.patch('/:key', async (req: Request, res: Response) => {
     return;
   }
 
-  // Validate JSON for keys that store arrays/objects
+  // ── Per-key validation ──────────────────────────────────────────────────────
+  const VALID_PHOTO_TYPES = ['storefront', 'inside_salon', 'activity', 'additional'];
+
+  // Numeric bounds
+  const numericBounds: Record<string, [number, number]> = {
+    gps_accuracy_threshold_m: [1, 500],
+    gps_mismatch_threshold_m: [1, 50000],
+    max_travel_speed_kmh: [1, 500],
+    required_photo_count: [1, 20],
+    duplicate_hash_threshold: [1, 64],
+    incomplete_visit_timeout_hours: [1, 48],
+    max_offline_queue_size: [5, 500],
+    otp_expiry_minutes: [1, 30],
+    otp_max_attempts: [1, 10],
+  };
+  if (numericBounds[key]) {
+    const num = Number(value);
+    const [min, max] = numericBounds[key];
+    if (isNaN(num) || num < min || num > max) {
+      res.status(400).json({ error: 'INVALID_VALUE', message: `${key} must be a number between ${min} and ${max}` });
+      return;
+    }
+  }
+
+  // JSON array validation
   const jsonKeys = ['required_photo_types', 'optional_photo_types', 'salon_types', 'product_categories'];
   if (jsonKeys.includes(key)) {
+    let arr: any;
     try {
-      JSON.parse(value);
+      arr = JSON.parse(value);
     } catch {
       res.status(400).json({ error: 'INVALID_JSON', message: `Value for '${key}' must be valid JSON` });
+      return;
+    }
+    if (!Array.isArray(arr) || arr.length === 0) {
+      res.status(400).json({ error: 'INVALID_VALUE', message: `${key} must be a non-empty array` });
+      return;
+    }
+    if (arr.some((v: any) => typeof v !== 'string' || v.trim() === '')) {
+      res.status(400).json({ error: 'INVALID_VALUE', message: `${key} must contain only non-empty strings` });
+      return;
+    }
+    // Photo type validation
+    if (key === 'required_photo_types' || key === 'optional_photo_types') {
+      const invalid = arr.filter((v: string) => !VALID_PHOTO_TYPES.includes(v));
+      if (invalid.length) {
+        res.status(400).json({ error: 'INVALID_VALUE', message: `Invalid photo types: ${invalid.join(', ')}. Allowed: ${VALID_PHOTO_TYPES.join(', ')}` });
+        return;
+      }
+    }
+  }
+
+  // Time format validation
+  if (key === 'late_threshold_time') {
+    if (!/^\d{2}:\d{2}$/.test(value)) {
+      res.status(400).json({ error: 'INVALID_VALUE', message: 'late_threshold_time must be in HH:MM format' });
+      return;
+    }
+  }
+
+  // Boolean-like validation
+  if (key === 'allow_gallery_uploads') {
+    if (value !== 'true' && value !== 'false') {
+      res.status(400).json({ error: 'INVALID_VALUE', message: "allow_gallery_uploads must be 'true' or 'false'" });
       return;
     }
   }

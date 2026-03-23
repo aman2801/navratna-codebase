@@ -3,6 +3,7 @@ import { auth } from '../middleware/auth';
 import { uploadVisitPhoto } from '../middleware/upload';
 import { query, queryOne, execute } from '../db';
 import { v4 as uuidv4 } from 'uuid';
+import fs from 'fs';
 import path from 'path';
 import imghash from 'imghash';
 import sharp from 'sharp';
@@ -55,6 +56,13 @@ function mapVisit(v: any, photos: any[] = []) {
       gpsCoords: p.gps_coords,
       timestamp: new Date(p.taken_at).toISOString(),
       geoTagged: Boolean(p.geo_tagged),
+      gpsAccuracy: p.gps_accuracy ? Number(p.gps_accuracy) : null,
+      isDuplicate: Boolean(p.is_duplicate),
+      duplicateOf: p.duplicate_of ?? null,
+      validationFlags: p.validation_flags ? (typeof p.validation_flags === 'string' ? JSON.parse(p.validation_flags) : p.validation_flags) : null,
+      cameraMake: p.camera_make ?? null,
+      cameraModel: p.camera_model ?? null,
+      exifDatetime: p.exif_datetime ?? null,
     })),
   };
 }
@@ -279,20 +287,61 @@ router.post('/photos/upload', (req: Request, res: Response) => {
     let isDuplicate = false;
     let duplicateOf: string | null = null;
     const validationFlags: string[] = [];
+    let cameraMake: string | null = null;
+    let cameraModel: string | null = null;
+    let exifDatetime: string | null = null;
 
     try {
       const metadata = await sharp(absPath).metadata();
 
-      // 1. Check for camera EXIF: a camera-taken image should have DateTimeOriginal (or at least Make/Model)
+      // 1. Check for camera EXIF and extract Make/Model/DateTimeOriginal
       const exif = metadata.exif;
       let hasCameraExif = false;
       if (exif) {
-        // Parse the EXIF buffer for known camera tags (Make, Model, DateTimeOriginal)
         const exifStr = exif.toString('binary');
         hasCameraExif = exifStr.includes('DateTimeOriginal') || exifStr.includes('Make\x00') || exifStr.includes('Model\x00');
+
+        // Extract EXIF fields from the binary buffer
+        // EXIF strings are null-terminated after the tag name
+        const extractExifString = (buf: Buffer, tag: string): string | null => {
+          const binStr = buf.toString('binary');
+          const idx = binStr.indexOf(tag);
+          if (idx === -1) return null;
+          // Skip past the tag + IFD overhead; look for the ASCII value nearby
+          // Simple approach: scan forward from tag position for printable ASCII run
+          const searchStart = idx + tag.length;
+          const searchEnd = Math.min(searchStart + 200, buf.length);
+          const slice = buf.slice(searchStart, searchEnd);
+          // Find first printable ASCII string of length >= 2
+          const match = slice.toString('binary').match(/[\x20-\x7e]{2,}/);
+          return match ? match[0].replace(/\x00/g, '').trim() || null : null;
+        };
+
+        cameraMake = extractExifString(exif, 'Make');
+        cameraModel = extractExifString(exif, 'Model');
+        // DateTimeOriginal format in EXIF: "YYYY:MM:DD HH:MM:SS"
+        const rawDt = extractExifString(exif, 'DateTimeOriginal');
+        if (rawDt && /^\d{4}:\d{2}:\d{2} \d{2}:\d{2}:\d{2}$/.test(rawDt)) {
+          exifDatetime = rawDt.replace(/^(\d{4}):(\d{2}):(\d{2})/, '$1-$2-$3');
+        }
       }
       if (!hasCameraExif) {
         validationFlags.push('no_camera_exif');
+
+        // Gallery upload prevention: reject if config disallows gallery uploads
+        const galleryConfig = await queryOne(
+          'SELECT config_value FROM app_config WHERE config_key = ?',
+          ['allow_gallery_uploads']
+        ) as { config_value: string } | null;
+        if (galleryConfig?.config_value !== 'true') {
+          // Clean up the uploaded file before rejecting
+          try { fs.unlinkSync(absPath); } catch {}
+          res.status(422).json({
+            error: 'GALLERY_UPLOAD_REJECTED',
+            message: 'Photos must be taken with the device camera. Gallery uploads are not allowed.',
+          });
+          return;
+        }
       }
 
       // 2. Resolution check: gallery screenshots are often non-standard; require minimum 400×400
@@ -337,14 +386,15 @@ router.post('/photos/upload', (req: Request, res: Response) => {
     }
 
     await execute(
-      `INSERT INTO visit_photos (id, visit_id, user_id, file_path, uri, photo_type, gps_coords, geo_tagged, taken_at, device_id, gps_accuracy, phash, is_duplicate, duplicate_of, validation_flags)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+      `INSERT INTO visit_photos (id, visit_id, user_id, file_path, uri, photo_type, gps_coords, geo_tagged, taken_at, device_id, gps_accuracy, phash, is_duplicate, duplicate_of, validation_flags, camera_make, camera_model, exif_datetime)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
       [photoId, visitId, userId, relativePath, `${BASE}/${relativePath}`,
        type, gpsCoords || null, geoTagged === 'true' ? 1 : 0,
        timestamp ? new Date(timestamp).toISOString().slice(0, 19).replace('T', ' ') : new Date().toISOString().slice(0, 19).replace('T', ' '),
        deviceId || null, parsedAccuracy,
        phash, isDuplicate ? 1 : 0, duplicateOf,
-       validationFlags.length ? JSON.stringify(validationFlags) : null]
+       validationFlags.length ? JSON.stringify(validationFlags) : null,
+       cameraMake, cameraModel, exifDatetime]
     );
 
     res.status(201).json({
@@ -354,6 +404,9 @@ router.post('/photos/upload', (req: Request, res: Response) => {
       geoTagged: geoTagged === 'true',
       isDuplicate,
       ...(duplicateOf ? { duplicateOf } : {}),
+      ...(cameraMake ? { cameraMake } : {}),
+      ...(cameraModel ? { cameraModel } : {}),
+      ...(exifDatetime ? { exifDatetime } : {}),
     });
   });
 });

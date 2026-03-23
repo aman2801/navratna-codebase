@@ -13,6 +13,7 @@ import {
     Animated,
     ScrollView,
     ActivityIndicator,
+    Alert,
 } from 'react-native';
 import { useNavigation, useRoute } from '@react-navigation/native';
 import type { NativeStackNavigationProp } from '@react-navigation/native-stack';
@@ -223,6 +224,10 @@ export function CameraScreen() {
                 });
             }).catch((err) => {
                 console.warn('Photo upload failed, queuing for retry:', err?.response?.status, err?.response?.data, err?.message);
+                if (err?.response?.status === 422 && err?.response?.data?.error === 'GALLERY_UPLOAD_REJECTED') {
+                    Alert.alert('Upload Rejected', 'Photos must be taken with the device camera. Gallery uploads are not allowed.');
+                    return;
+                }
                 const user = useAuthStore.getState().user;
                 useSyncStore.getState().addToQueue('photo', {
                     localUri: compressedUri,

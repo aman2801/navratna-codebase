@@ -57,6 +57,7 @@ const SECTIONS: Section[] = [
       { key: "duplicate_hash_threshold", label: "Duplicate Hash Threshold", type: "number", hint: "Hamming distance threshold for duplicate photo detection (lower = stricter)" },
       { key: "required_photo_types",    label: "Required Photo Types",      type: "tags",   hint: "Must be captured before a visit can be marked complete" },
       { key: "optional_photo_types",    label: "Optional Photo Types",      type: "tags",   hint: "Additional photo types allowed but not required" },
+      { key: "allow_gallery_uploads",   label: "Allow Gallery Uploads",     type: "text",   hint: "Set to 'true' to allow photos from gallery without camera EXIF data (default: false)" },
     ],
   },
   {

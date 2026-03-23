@@ -70,6 +70,36 @@ async function migrate() {
     // Phase 7 — Salon city and email
     `ALTER TABLE salons ADD COLUMN IF NOT EXISTS email VARCHAR(100) NULL AFTER phone`,
     `ALTER TABLE salons ADD COLUMN IF NOT EXISTS city  VARCHAR(100) NULL AFTER address`,
+
+    // Phase 1 — Server-driven mobile config keys
+    `INSERT INTO app_config (config_key, config_value, description) VALUES
+      ('required_photo_types',           '["storefront","inside_salon","activity"]',                                 'Mandatory photo types for visit completion'),
+      ('optional_photo_types',           '["additional"]',                                                           'Optional photo types allowed'),
+      ('late_threshold_time',            '09:30',                                                                    'Attendance late cutoff time in IST (HH:MM)'),
+      ('max_offline_queue_size',         '50',                                                                       'Max offline queue items before force-sync warning'),
+      ('incomplete_visit_timeout_hours', '4',                                                                        'Hours before in_progress visit is auto-marked incomplete')
+    ON DUPLICATE KEY UPDATE description = VALUES(description)`,
+
+    // Phase 7 — Gallery upload prevention config
+    `INSERT INTO app_config (config_key, config_value, description) VALUES
+      ('allow_gallery_uploads', 'false', 'Allow photos uploaded from gallery (bypasses EXIF camera check)')
+    ON DUPLICATE KEY UPDATE description = VALUES(description)`,
+
+    // Phase 4 — Incomplete visit status (ALTER ENUM — idempotent check via column type)
+    // MySQL doesn't support IF NOT EXISTS for MODIFY, but MODIFY is idempotent if the column already has the value
+    `ALTER TABLE visits MODIFY COLUMN status ENUM('assigned','in_progress','completed','synced','incomplete') NOT NULL DEFAULT 'assigned'`,
+
+    // Phase 5 — Dynamic salon_type and product category columns
+    `ALTER TABLE salons MODIFY COLUMN salon_type VARCHAR(100) NULL`,
+    `ALTER TABLE products ADD COLUMN IF NOT EXISTS category VARCHAR(100) NULL AFTER name`,
+
+    // Phase 9 — EXIF metadata columns on visit_photos
+    `ALTER TABLE visit_photos ADD COLUMN IF NOT EXISTS camera_make    VARCHAR(100) NULL AFTER validation_flags`,
+    `ALTER TABLE visit_photos ADD COLUMN IF NOT EXISTS camera_model   VARCHAR(100) NULL AFTER camera_make`,
+    `ALTER TABLE visit_photos ADD COLUMN IF NOT EXISTS exif_datetime  VARCHAR(30)  NULL AFTER camera_model`,
+
+    // Orders status column
+    `ALTER TABLE orders ADD COLUMN IF NOT EXISTS status ENUM('draft','submitted','confirmed','cancelled') NOT NULL DEFAULT 'draft' AFTER total_amount`,
   ];
 
   for (const sql of stmts) {

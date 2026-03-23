@@ -5,6 +5,7 @@ import {
   ArrowLeft, Download, ZoomIn, ZoomOut, X, ChevronLeft, ChevronRight,
   MapPin, User, Calendar, Clock, Navigation, Camera, Maximize2, Loader2,
   Lock, AlertTriangle, CheckCircle, FileText, RefreshCw,
+  ShieldAlert, Copy, Zap, ImageOff,
 } from "lucide-react";
 import { ImageWithFallback } from "./figma/ImageWithFallback";
 import { dashboardService, type AdminVisitDetail } from "../services/dashboardService";
@@ -35,6 +36,24 @@ const PHOTO_TYPE_LABEL: Record<string, string> = {
   branding:     "Branding",
   other:        "Other",
 };
+
+const FLAG_INFO: Record<string, { label: string; color: string; bg: string; score: number; Icon: any }> = {
+  LOW_GPS_ACCURACY:   { label: "GPS accuracy exceeds threshold",              color: "#e65100", bg: "#fff3e0", score: 10,  Icon: MapPin },
+  GPS_MISMATCH:       { label: "Photo GPS differs from visit location",       color: "#c62828", bg: "#ffebee", score: 25,  Icon: Navigation },
+  TIMESTAMP_ANOMALY:  { label: "Photo timestamp predates visit start",        color: "#ad1457", bg: "#fce4ec", score: 20,  Icon: Clock },
+  FUTURE_TIMESTAMP:   { label: "Photo timestamp is in the future",            color: "#6a1b9a", bg: "#f3e5f5", score: 30,  Icon: Clock },
+  DUPLICATE_PHOTO:    { label: "Matches a previously uploaded photo",         color: "#283593", bg: "#e8eaf6", score: 30,  Icon: Copy },
+  UNREALISTIC_TRAVEL: { label: "Unrealistic travel speed from previous visit", color: "#1565c0", bg: "#e3f2fd", score: 35,  Icon: Zap },
+  no_camera_exif:     { label: "Missing camera EXIF — possible gallery upload", color: "#e65100", bg: "#fff3e0", score: 0,  Icon: AlertTriangle },
+  low_resolution:     { label: "Photo resolution below minimum",              color: "#f57f17", bg: "#fffde7", score: 0,   Icon: ImageOff },
+};
+
+function getFraudColor(score: number) {
+  if (score === 0) return { color: "#4caf50", bg: "#e8f5e9", label: "Clean" };
+  if (score <= 25) return { color: "#ff9800", bg: "#fff3e0", label: "Low Risk" };
+  if (score <= 50) return { color: "#e65100", bg: "#fff3e0", label: "Medium Risk" };
+  return { color: "#c62828", bg: "#ffebee", label: "High Risk" };
+}
 
 export default function VisitDetailPage() {
   const navigate = useNavigate();
@@ -284,6 +303,9 @@ export default function VisitDetailPage() {
                     {p.gpsCoords && (
                       <p className="text-white/70 text-[10px]">{visitLocationName ?? visit?.salonName ?? "—"} · {formatTime(p.takenAt)}</p>
                     )}
+                    {(p.cameraMake || p.cameraModel) && (
+                      <p className="text-white/50 text-[9px] mt-0.5">{[p.cameraMake, p.cameraModel].filter(Boolean).join(' ')}</p>
+                    )}
                   </div>
                   {/* Hover */}
                   <div className="absolute inset-0 bg-black/20 opacity-0 group-hover:opacity-100 transition-opacity flex items-center justify-center">
@@ -325,6 +347,75 @@ export default function VisitDetailPage() {
           </div>
         </div>
       </div>
+
+      {/* Validation Flags + Fraud Analysis */}
+      {(() => {
+        const flags = visit.validationFlags ?? [];
+        const score = visit.fraudScore ?? 0;
+        if (flags.length === 0 && score === 0) return null;
+        const fraudStyle = getFraudColor(score);
+        return (
+          <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
+            {/* Validation Flags */}
+            {flags.length > 0 && (
+              <div className="bg-white rounded-[12px] border border-[#f0f0f0] p-5">
+                <h3 className="text-[15px] text-[#212121] tracking-[-0.2px] mb-3 flex items-center gap-2">
+                  <ShieldAlert className="size-4 text-[#e65100]" />
+                  Validation Flags ({flags.length})
+                </h3>
+                <div className="space-y-2">
+                  {flags.map((flag, i) => {
+                    const info = FLAG_INFO[flag] ?? { label: flag, color: "#757575", bg: "#f5f5f5", score: 0, Icon: AlertTriangle };
+                    return (
+                      <div key={i} className="flex items-center gap-2.5 p-2.5 rounded-[8px]" style={{ backgroundColor: info.bg }}>
+                        <info.Icon className="size-4 shrink-0" style={{ color: info.color }} />
+                        <span className="text-[12px]" style={{ color: info.color }}>{info.label}</span>
+                        {info.score > 0 && (
+                          <span className="ml-auto text-[11px] font-mono px-1.5 py-0.5 rounded" style={{ backgroundColor: info.color, color: "#fff" }}>
+                            +{info.score}
+                          </span>
+                        )}
+                      </div>
+                    );
+                  })}
+                </div>
+              </div>
+            )}
+            {/* Fraud Score Breakdown */}
+            {score > 0 && (
+              <div className="bg-white rounded-[12px] border border-[#f0f0f0] p-5">
+                <h3 className="text-[15px] text-[#212121] tracking-[-0.2px] mb-3 flex items-center gap-2">
+                  <ShieldAlert className="size-4" style={{ color: fraudStyle.color }} />
+                  Fraud Analysis
+                </h3>
+                <div className="flex items-center gap-3 mb-4">
+                  <div className="text-[32px] font-bold font-mono" style={{ color: fraudStyle.color }}>{score}</div>
+                  <div>
+                    <span className="inline-flex items-center text-[11px] px-2 py-0.5 rounded-full" style={{ backgroundColor: fraudStyle.bg, color: fraudStyle.color }}>
+                      {fraudStyle.label}
+                    </span>
+                    <p className="text-[11px] text-[#9e9e9e] mt-0.5">Cumulative fraud score</p>
+                  </div>
+                </div>
+                <div className="w-full bg-[#f5f5f5] rounded-full h-2 mb-3">
+                  <div className="h-2 rounded-full transition-all" style={{ width: `${Math.min(score, 100)}%`, backgroundColor: fraudStyle.color }} />
+                </div>
+                <div className="space-y-1.5">
+                  {flags.filter(f => (FLAG_INFO[f]?.score ?? 0) > 0).map((flag, i) => {
+                    const info = FLAG_INFO[flag];
+                    return (
+                      <div key={i} className="flex items-center justify-between text-[12px]">
+                        <span className="text-[#616161]">{info.label}</span>
+                        <span className="font-mono" style={{ color: info.color }}>+{info.score}</span>
+                      </div>
+                    );
+                  })}
+                </div>
+              </div>
+            )}
+          </div>
+        );
+      })()}
 
       {/* Visit Location Map */}
       {(() => {
@@ -433,7 +524,17 @@ export default function VisitDetailPage() {
                   </span>
                 )}
               </div>
-              <p className="text-[12px] text-white/60">{lightboxIndex + 1} of {photos.length}</p>
+              <p className="text-[12px] text-white/60">
+                {lightboxIndex + 1} of {photos.length}
+                {(photos[lightboxIndex].cameraMake || photos[lightboxIndex].cameraModel) && (
+                  <span className="ml-2">
+                    {[photos[lightboxIndex].cameraMake, photos[lightboxIndex].cameraModel].filter(Boolean).join(' ')}
+                  </span>
+                )}
+                {photos[lightboxIndex].exifDatetime && (
+                  <span className="ml-2">{photos[lightboxIndex].exifDatetime}</span>
+                )}
+              </p>
             </div>
             <div className="flex items-center gap-3">
               <button className="text-white/70 hover:text-white cursor-pointer" onClick={handleFullscreen}>

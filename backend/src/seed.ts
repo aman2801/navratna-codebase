@@ -15,35 +15,36 @@ async function seed() {
 
   // Admin user
   await execute(
-    `INSERT IGNORE INTO users (id, employee_id, name, initials, password_hash, role, phone, email, daily_target)
-     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+    `INSERT IGNORE INTO users (id, employee_id, name, initials, password_hash, role, phone, mobile_number, email, daily_target)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
     [adminId, 'ADMIN001', 'System Admin', 'SA', adminHash, 'admin',
-     '+91 99999 00000', 'admin@navratna.com', 0]
+     '+91 99999 00000', '9999900000', 'admin@navratna.com', 0]
   );
 
   // Manager user (MGR001)
   await execute(
-    `INSERT IGNORE INTO users (id, employee_id, name, initials, password_hash, role, phone, email, territory, daily_target)
-     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+    `INSERT IGNORE INTO users (id, employee_id, name, initials, password_hash, role, phone, mobile_number, email, territory, daily_target)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
     [managerId, 'MGR001', 'Sunil Sharma', 'SS', managerHash, 'manager',
-     '+91 99998 00001', 'sunil.sharma@navratna.com', 'Delhi NCR', 0]
+     '+91 99998 00001', '9999800001', 'sunil.sharma@navratna.com', 'Delhi NCR', 0]
   );
 
   // Test sales rep #1 — assigned to MGR001 (matches frontend mock: Rajesh Kumar)
+  // OTP login number: 7983793737
   await execute(
-    `INSERT IGNORE INTO users (id, employee_id, name, initials, password_hash, role, phone, email, territory, manager_name, manager_id, join_date, daily_target)
-     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+    `INSERT IGNORE INTO users (id, employee_id, name, initials, password_hash, role, phone, mobile_number, email, territory, manager_name, manager_id, join_date, daily_target)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
     [repId, 'EMP001', 'Rajesh Kumar', 'RK', repHash, 'sales_rep',
-     '+91 98765 43210', 'rajesh.kumar@navratna.com', 'Delhi NCR - Zone A',
+     '+91 98765 43210', '7983793737', 'rajesh.kumar@navratna.com', 'Delhi NCR - Zone A',
      'Sunil Sharma', 'MGR001', '2023-03-15', 5]
   );
 
   // Test sales rep #2 — also assigned to MGR001
   await execute(
-    `INSERT IGNORE INTO users (id, employee_id, name, initials, password_hash, role, phone, email, territory, manager_name, manager_id, join_date, daily_target)
-     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+    `INSERT IGNORE INTO users (id, employee_id, name, initials, password_hash, role, phone, mobile_number, email, territory, manager_name, manager_id, join_date, daily_target)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
     [rep2Id, 'EMP002', 'Anita Mehta', 'AM', repHash, 'sales_rep',
-     '+91 98765 54321', 'anita.mehta@navratna.com', 'Delhi NCR - Zone B',
+     '+91 98765 54321', '9876554321', 'anita.mehta@navratna.com', 'Delhi NCR - Zone B',
      'Sunil Sharma', 'MGR001', '2023-06-01', 5]
   );
 
@@ -133,7 +134,7 @@ async function seed() {
     console.log('Added sample notifications');
   }
 
-  // All 14 app_config keys — INSERT IGNORE so re-runs are safe
+  // All 15 app_config keys — INSERT IGNORE so re-runs are safe
   const configKeys: [string, string, string][] = [
     // Fraud / GPS validation (Phase 2A)
     ['gps_accuracy_threshold_m',       '30',                                                                       'Max GPS accuracy meters to pass validation'],
@@ -151,6 +152,7 @@ async function seed() {
     ['late_threshold_time',            '09:30',                                                                    'Attendance late cutoff time in IST (HH:MM)'],
     ['max_offline_queue_size',         '50',                                                                       'Max offline queue items before force-sync warning'],
     ['incomplete_visit_timeout_hours', '4',                                                                        'Hours before in_progress visit is auto-marked incomplete'],
+    ['allow_gallery_uploads',         'false',                                                                     'Allow photos uploaded from gallery (bypasses EXIF camera check)'],
   ];
   for (const [key, value, desc] of configKeys) {
     await execute(
@@ -158,7 +160,7 @@ async function seed() {
       [key, value, desc]
     );
   }
-  console.log('Inserted all 14 app_config keys');
+  console.log('Inserted all 15 app_config keys');
 
   console.log('\nSeed data inserted successfully.');
   console.log('Admin login:     ADMIN001 / admin123');

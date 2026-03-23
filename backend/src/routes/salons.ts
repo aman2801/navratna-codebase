@@ -43,8 +43,17 @@ router.get('/', async (req: Request, res: Response) => {
   const conditions: string[] = [];
   if (activeFilter) conditions.push(activeFilter);
   if (search) conditions.push('s.name LIKE ?');
-  const whereClause = conditions.length ? 'WHERE ' + conditions.join(' AND ') : '';
+
+  // Manager scoping: only see salons assigned to or created by their team members
   const params: any[] = search ? [`%${search}%`] : [];
+  if (req.user?.role === 'manager') {
+    conditions.push(
+      `(s.assigned_promoter_id IN (SELECT id FROM users WHERE manager_id = ?) OR s.created_by IN (SELECT id FROM users WHERE manager_id = ?))`
+    );
+    params.push(req.user.employeeId, req.user.employeeId);
+  }
+
+  const whereClause = conditions.length ? 'WHERE ' + conditions.join(' AND ') : '';
   const limit = isAdmin ? 500 : (search ? 50 : 100);
   const rows = await query(`${SALON_JOIN} ${whereClause} ORDER BY s.name LIMIT ${Number(limit)}`, [...params]);
   res.json(rows.map(mapSalon));

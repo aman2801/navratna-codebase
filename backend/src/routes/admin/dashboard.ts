@@ -120,7 +120,7 @@ router.get('/visits/:id', async (req: Request, res: Response) => {
 
   const photos = await query(
     `SELECT id, file_path, photo_type, gps_coords, geo_tagged, taken_at, gps_accuracy,
-            is_duplicate, duplicate_of, validation_flags
+            is_duplicate, duplicate_of, validation_flags, camera_make, camera_model, exif_datetime
      FROM visit_photos WHERE visit_id = ? ORDER BY taken_at ASC`,
     [id]
   );
@@ -161,6 +161,9 @@ router.get('/visits/:id', async (req: Request, res: Response) => {
       validationFlags: p.validation_flags
         ? (typeof p.validation_flags === 'string' ? JSON.parse(p.validation_flags) : p.validation_flags)
         : [],
+      cameraMake: p.camera_make ?? null,
+      cameraModel: p.camera_model ?? null,
+      exifDatetime: p.exif_datetime ?? null,
     })),
   });
 });

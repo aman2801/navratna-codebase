@@ -52,6 +52,9 @@ export interface AdminVisitPhoto {
   isDuplicate: boolean;
   duplicateOf: string | null;
   validationFlags: string[] | null;
+  cameraMake: string | null;
+  cameraModel: string | null;
+  exifDatetime: string | null;
 }
 
 export interface AdminVisitDetail extends Omit<AdminVisit, 'photoCount'> {
