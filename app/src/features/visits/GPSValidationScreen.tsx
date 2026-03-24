@@ -69,6 +69,16 @@ function accuracyToPercent(accuracy: number, threshold: number): number {
     );
 }
 
+/** Maps distance from salon (meters) to a 0-100 gauge percentage. */
+const WORST_DISTANCE_M = 5000; // 5 km = 0% on gauge
+function distanceToPercent(distance: number, threshold: number): number {
+    if (distance <= threshold) return 100;
+    if (distance >= WORST_DISTANCE_M) return 0;
+    return Math.round(
+        ((WORST_DISTANCE_M - distance) / (WORST_DISTANCE_M - threshold)) * 100
+    );
+}
+
 export function GPSValidationScreen() {
     const navigation = useNavigation<Nav>();
     const route      = useRoute<Route>();
@@ -81,8 +91,11 @@ export function GPSValidationScreen() {
     const [mapAvailable, setMapAvailable] = useState(MapView !== null);
     const [salonCoords, setSalonCoords] = useState<{ latitude: number; longitude: number } | null>(null);
     const mapRef = useRef<any>(null);
+    const PROXIMITY_THRESHOLD = useConfigStore((s) => s.gpsMismatchThresholdM) || 100;
     const thresholdRef = useRef(ACCURACY_THRESHOLD);
     thresholdRef.current = ACCURACY_THRESHOLD;
+    const proximityRef = useRef(PROXIMITY_THRESHOLD);
+    proximityRef.current = PROXIMITY_THRESHOLD;
 
     const animatedAccuracy = useRef(new Animated.Value(0)).current;
     const pulseAnim        = useRef(new Animated.Value(1)).current;
@@ -91,6 +104,7 @@ export function GPSValidationScreen() {
     const timeoutRef       = useRef<ReturnType<typeof setTimeout> | null>(null);
     const pulseRef         = useRef<Animated.CompositeAnimation | null>(null);
     const rotationRef      = useRef<Animated.CompositeAnimation | null>(null);
+    const salonCoordsRef   = useRef<{ latitude: number; longitude: number } | null>(null);
 
     // Start pulse + rotation animations
     const startAnimations = useCallback(() => {
@@ -147,13 +161,22 @@ export function GPSValidationScreen() {
             (loc) => {
                 const acc = loc.coords.accuracy ?? WORST_ACCURACY_M;
                 const threshold = thresholdRef.current;
-                const pct = accuracyToPercent(acc, threshold);
 
                 setCoords({
                     latitude:  loc.coords.latitude,
                     longitude: loc.coords.longitude,
                     accuracy:  acc,
                 });
+
+                // Gauge shows distance from salon (if salon coords known), else accuracy
+                const sc = salonCoordsRef.current;
+                const pct = sc
+                    ? distanceToPercent(
+                          distanceMeters(loc.coords.latitude, loc.coords.longitude, sc.latitude, sc.longitude),
+                          proximityRef.current
+                      )
+                    : accuracyToPercent(acc, threshold);
+
                 setGaugePercent(pct);
 
                 Animated.timing(animatedAccuracy, {
@@ -199,7 +222,10 @@ export function GPSValidationScreen() {
     useEffect(() => {
         salonsApi.getById(salonId).then(r => {
             const parsed = parseCoords(r.data.gpsCoords);
-            if (parsed) setSalonCoords(parsed);
+            if (parsed) {
+                setSalonCoords(parsed);
+                salonCoordsRef.current = parsed;
+            }
         }).catch(() => {});
     }, [salonId]);
 
@@ -214,7 +240,6 @@ export function GPSValidationScreen() {
     }, [coords, salonCoords]);
 
     const [creating, setCreating] = useState(false);
-    const PROXIMITY_THRESHOLD = useConfigStore((s) => s.gpsMismatchThresholdM) || 100;
     const locationName = useLocationName(coords?.latitude ?? null, coords?.longitude ?? null);
 
     const proceedToCamera = useCallback(async () => {
@@ -413,16 +438,18 @@ export function GPSValidationScreen() {
                     </View>
                 </Animated.View>
 
-                {/* Accuracy display */}
-                <Text style={[styles.percentage, isComplete && styles.percentageSuccess]}>
+                {/* Distance from salon display */}
+                <Text style={[styles.percentage, isComplete ? styles.percentageSuccess : isTooFar ? styles.percentageError : undefined]}>
                     {gpsState === 'requesting'
                         ? '—'
+                        : distanceText
+                        ? distanceText
                         : coords
-                        ? `${Math.round(coords.accuracy)} m`
+                        ? 'Calculating…'
                         : '—'}
                 </Text>
                 <Text style={styles.gpsLabel}>
-                    {gpsState === 'requesting' ? 'Requesting permission…' : 'GPS Accuracy'}
+                    {gpsState === 'requesting' ? 'Requesting permission…' : 'Distance from Salon'}
                 </Text>
 
                 {/* Progress bar */}
@@ -586,6 +613,7 @@ const styles = StyleSheet.create({
         marginTop: Spacing.lg,
     },
     percentageSuccess: { color: Colors.success },
+    percentageError: { color: Colors.error },
     gpsLabel: {
         ...Typography.body,
         color: Colors.textTertiary,

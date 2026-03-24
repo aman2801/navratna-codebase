@@ -2,7 +2,7 @@ import { Router, Request, Response } from 'express';
 import { query } from '../../db';
 import { getScopeFilter } from '../../middleware/scopeFilter';
 import { getConfigInt } from '../../utils/configHelper';
-import { getCurrentMonthIST } from '../../utils/dateUtils';
+import { getCurrentMonthIST, getTodayIST } from '../../utils/dateUtils';
 
 const router = Router();
 
@@ -52,9 +52,10 @@ router.get('/attendance', async (req: Request, res: Response) => {
 
   // Calculate working days (Mon-Sat) in the month up to today
   const [yr, mo] = month.split('-').map(Number);
-  const todayDate = new Date();
-  const lastDay = (todayDate.getFullYear() === yr && todayDate.getMonth() + 1 === mo)
-    ? todayDate.getDate()
+  const todayIST = getTodayIST();
+  const [todayYr, todayMo, todayDay] = todayIST.split('-').map(Number);
+  const lastDay = (todayYr === yr && todayMo === mo)
+    ? todayDay
     : new Date(yr, mo, 0).getDate();
   let workingDays = 0;
   for (let d = 1; d <= lastDay; d++) {
@@ -129,7 +130,43 @@ router.get('/attendance', async (req: Request, res: Response) => {
     hours: r.duration_min ? +(r.duration_min / 60).toFixed(2) : null,
   }));
 
-  res.json({ month, data: rowsWithAbsent, dailyRecords: mappedDaily, workingDays });
+  // Today's summary for stat tiles
+  const totalActiveResult = await query(
+    `SELECT COUNT(*) AS count FROM users u WHERE u.is_active = 1 AND u.role = 'sales_rep' ${scope.clause}`,
+    scope.params
+  ) as any[];
+  const totalActivePromoters = Number(totalActiveResult[0]?.count ?? 0);
+
+  const todayAttendance = await query(
+    `SELECT
+       SUM(CASE WHEN a.status = 'present' THEN 1 ELSE 0 END) AS present,
+       SUM(CASE WHEN a.status = 'late' THEN 1 ELSE 0 END) AS late,
+       ROUND(AVG(TIMESTAMPDIFF(MINUTE, a.check_in_at, COALESCE(a.check_out_at, NOW()))/60.0), 1) AS avg_hours
+     FROM attendance a
+     JOIN users u ON u.id = a.user_id
+     WHERE a.attend_date = ? AND u.is_active = 1 AND u.role = 'sales_rep' ${scope.clause}`,
+    [todayIST, ...scope.params]
+  ) as any[];
+
+  const todayPresent = Number(todayAttendance[0]?.present ?? 0);
+  const todayLate = Number(todayAttendance[0]?.late ?? 0);
+  const todayAbsent = Math.max(0, totalActivePromoters - todayPresent - todayLate);
+  const todayAvgHours = todayAttendance[0]?.avg_hours ? Number(todayAttendance[0].avg_hours) : 0;
+
+  res.json({
+    month,
+    data: rowsWithAbsent,
+    dailyRecords: mappedDaily,
+    workingDays,
+    todaySummary: {
+      date: todayIST,
+      totalPromoters: totalActivePromoters,
+      present: todayPresent,
+      late: todayLate,
+      absent: todayAbsent,
+      avgHours: todayAvgHours,
+    },
+  });
 });
 
 // GET /admin/reports/gps-compliance?days=7
@@ -142,6 +179,10 @@ router.get('/gps-compliance', async (req: Request, res: Response) => {
 
   const gpsThreshold = await getConfigInt('gps_accuracy_threshold_m', 30);
 
+  const gpsStartDate = new Date(getTodayIST() + 'T00:00:00+05:30');
+  gpsStartDate.setDate(gpsStartDate.getDate() - days);
+  const gpsStart = gpsStartDate.toISOString().split('T')[0];
+
   const [totals, summary] = await Promise.all([
     query(
       `SELECT
@@ -153,8 +194,8 @@ router.get('/gps-compliance', async (req: Request, res: Response) => {
          MAX(vp.gps_accuracy) AS max_accuracy
        FROM visit_photos vp
        JOIN visits v ON v.id = vp.visit_id ${scopeJoin}
-       WHERE v.visit_date >= DATE_SUB(CURDATE(), INTERVAL ${Number(days)} DAY) ${scope.clause}`,
-      [gpsThreshold, ...scope.params]
+       WHERE v.visit_date >= ? ${scope.clause}`,
+      [gpsThreshold, gpsStart, ...scope.params]
     ),
     query(
       `SELECT
@@ -162,8 +203,8 @@ router.get('/gps-compliance', async (req: Request, res: Response) => {
          SUM(CASE WHEN v.gps_coords IS NOT NULL THEN 1 ELSE 0 END) AS visits_with_gps,
          SUM(CASE WHEN v.fraud_score > 0 THEN 1 ELSE 0 END) AS flagged_visits
        FROM visits v ${scopeJoin}
-       WHERE v.visit_date >= DATE_SUB(CURDATE(), INTERVAL ${Number(days)} DAY) ${scope.clause}`,
-      [...scope.params]
+       WHERE v.visit_date >= ? ${scope.clause}`,
+      [gpsStart, ...scope.params]
     ),
   ]);
 

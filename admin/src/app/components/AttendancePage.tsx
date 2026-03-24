@@ -1,6 +1,6 @@
 import { useState, useMemo, useRef, useEffect, useCallback } from "react";
 import { handleApiError } from "../utils/errorHandler";
-import { attendanceService, type AttendanceStat, type DailyAttendanceRecord, type BulkDailyRecord } from "../services/attendanceService";
+import { attendanceService, type AttendanceStat, type DailyAttendanceRecord, type BulkDailyRecord, type TodaySummary } from "../services/attendanceService";
 import { Download, ChevronDown, Clock, UserCheck, UserX, AlertTriangle, Users } from "lucide-react";
 import {
   BarChart,
@@ -179,6 +179,7 @@ export default function AttendancePage() {
   const [loadError, setLoadError] = useState<string | null>(null);
   const [perDayMap, setPerDayMap] = useState<Record<string, DailyAttendanceRecord[]>>({});
   const [allDailyRecords, setAllDailyRecords] = useState<BulkDailyRecord[]>([]);
+  const [todaySummary, setTodaySummary] = useState<TodaySummary | null>(null);
   const [month, setMonth] = useState(() => new Date().toISOString().slice(0, 7));
 
   useEffect(() => {
@@ -189,6 +190,7 @@ export default function AttendancePage() {
       .then((r) => {
         setAttendanceStats(r.data.data);
         if (r.data.dailyRecords) setAllDailyRecords(r.data.dailyRecords);
+        if (r.data.todaySummary) setTodaySummary(r.data.todaySummary);
       })
       .catch((e) => { handleApiError(e, "Failed to load attendance data"); setLoadError("Failed to load attendance. Click to retry."); });
   }, [month]);
@@ -217,6 +219,22 @@ export default function AttendancePage() {
   const activeRecords = isAll ? allRecords : (selected?.records ?? []);
 
   const stats = useMemo(() => {
+    // When viewing all promoters in current month, show today's snapshot for tiles
+    const isCurrentMonth = month === new Date().toISOString().slice(0, 7);
+    if (isAll && isCurrentMonth && todaySummary) {
+      const totalDays = todaySummary.totalPromoters;
+      const attendancePct = totalDays > 0 ? Math.round(((todaySummary.present + todaySummary.late) / totalDays) * 100) : 0;
+      return {
+        present: todaySummary.present,
+        absent: todaySummary.absent,
+        late: todaySummary.late,
+        leaves: 0,
+        avgHrs: todaySummary.avgHours.toFixed(1),
+        totalDays: totalDays,
+        attendancePct,
+      };
+    }
+
     const r = activeRecords;
     const present = r.filter((x) => x.status === "Present").length;
     const late = r.filter((x) => x.status === "Late").length;
@@ -236,7 +254,7 @@ export default function AttendancePage() {
     const totalDays = present + late + absent;
     const attendancePct = totalDays > 0 ? Math.round(((present + late) / totalDays) * 100) : 0;
     return { present, absent, late, leaves, avgHrs, totalDays, attendancePct };
-  }, [activeRecords, attendanceStats, isAll, selected]);
+  }, [activeRecords, attendanceStats, isAll, selected, month, todaySummary]);
 
   const chartData = useMemo(() => {
     if (!isAll && selected) {
@@ -428,7 +446,10 @@ export default function AttendancePage() {
       <div className="bg-white rounded-[12px] border border-[#f0f0f0] p-4 flex flex-col sm:flex-row items-start sm:items-center gap-3">
         <div className="flex-1">
           <p className="text-[13px] text-[#757575]">
-            Overall attendance rate for <span className="text-[#212121]">{displayLabel}</span>
+            {isAll && month === new Date().toISOString().slice(0, 7) && todaySummary
+              ? <>Today's attendance (<span className="text-[#212121]">{todaySummary.date}</span>)</>
+              : <>Overall attendance rate for <span className="text-[#212121]">{displayLabel}</span></>
+            }
           </p>
           <div className="flex items-center gap-3 mt-2">
             <div className="flex-1 h-2.5 bg-[#f0f0f0] rounded-full overflow-hidden max-w-[300px]">

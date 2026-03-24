@@ -28,8 +28,17 @@ export interface BulkDailyRecord {
   hours: number | null;
 }
 
+export interface TodaySummary {
+  date: string;
+  totalPromoters: number;
+  present: number;
+  late: number;
+  absent: number;
+  avgHours: number;
+}
+
 export const attendanceService = {
-  getMonthly: async (month?: string, employeeId?: string): Promise<{ data: { month: string; data: AttendanceStat[]; records?: DailyAttendanceRecord[]; dailyRecords?: BulkDailyRecord[] } }> => {
+  getMonthly: async (month?: string, employeeId?: string): Promise<{ data: { month: string; data: AttendanceStat[]; records?: DailyAttendanceRecord[]; dailyRecords?: BulkDailyRecord[]; todaySummary?: TodaySummary } }> => {
     const res = await api.get('/admin/reports/attendance', { params: { ...(month ? { month } : {}), ...(employeeId ? { employeeId } : {}) } });
     // Normalize snake_case from backend to camelCase
     const data = res.data as any;

@@ -15,7 +15,7 @@ import {
   XCircle,
   AlertTriangle,
   Clock,
-  IndianRupee,
+  Ban,
 } from "lucide-react";
 
 type OrderStatus = "Placed" | "Confirmed" | "Fulfilled" | "Cancelled";
@@ -422,18 +422,11 @@ export default function OrdersPage() {
     Cancelled: orders.filter((o) => o.status === "Cancelled").length,
   };
 
-  const parseTotal = (t: string) => {
-    const num = t.replace(/[^0-9.]/g, "").replace(",", "");
-    return parseFloat(num) || 0;
-  };
-  const totalRevenue = orders.filter((o) => o.status !== "Cancelled").reduce((s, o) => s + parseTotal(o.total), 0);
-  const formatRs = (n: number) => n >= 1000 ? `Rs. ${(n / 1000).toFixed(1)}K` : `Rs. ${n}`;
-
   const stats = [
     { label: "Total Orders", value: String(orders.length), color: "#e91e63", icon: Package, iconBg: "#fce4ec", iconColor: "#e91e63" },
     { label: "Pending", value: String(filterCounts.Placed), color: "#ff9800", icon: Clock, iconBg: "#fff3e0", iconColor: "#ff9800" },
     { label: "Fulfilled", value: String(filterCounts.Fulfilled), color: "#4caf50", icon: CheckCircle, iconBg: "#e8f5e9", iconColor: "#4caf50" },
-    { label: "Revenue", value: formatRs(totalRevenue), color: "#2196f3", icon: IndianRupee, iconBg: "#e3f2fd", iconColor: "#2196f3" },
+    { label: "Cancelled", value: String(filterCounts.Cancelled), color: "#f44336", icon: Ban, iconBg: "#ffebee", iconColor: "#f44336" },
   ];
 
   const filteredOrders = orders.filter((o) => {

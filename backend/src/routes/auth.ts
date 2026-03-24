@@ -5,6 +5,7 @@ import { v4 as uuidv4 } from 'uuid';
 import axios from 'axios';
 import { queryOne, execute } from '../db';
 import { getConfig } from '../services/fraudDetection';
+import { getTodayIST } from '../utils/dateUtils';
 
 function getJwtSecret(): string {
   const secret = process.env.JWT_SECRET;
@@ -335,9 +336,34 @@ router.post('/refresh', async (req: Request, res: Response) => {
 // POST /auth/logout
 router.post('/logout', async (req: Request, res: Response) => {
   const { refreshToken } = req.body;
+  let userId: string | null = null;
+
   if (refreshToken) {
+    // Try to get userId from the token before deleting
+    try {
+      const payload = jwt.verify(refreshToken, getJwtSecret()) as any;
+      userId = payload.userId;
+    } catch {
+      // Token may be expired, try to find it in DB
+      const stored = await queryOne<{ user_id: string }>(
+        'SELECT user_id FROM refresh_tokens WHERE token = ?', [refreshToken]
+      );
+      userId = stored?.user_id ?? null;
+    }
+
     await execute('DELETE FROM refresh_tokens WHERE token = ?', [refreshToken]);
   }
+
+  // Auto check-out: if user is checked in today but hasn't checked out, set check_out_at
+  if (userId) {
+    const today = getTodayIST();
+    await execute(
+      `UPDATE attendance SET check_out_at = NOW()
+       WHERE user_id = ? AND attend_date = ? AND check_in_at IS NOT NULL AND check_out_at IS NULL`,
+      [userId, today]
+    );
+  }
+
   res.json({ success: true });
 });
 

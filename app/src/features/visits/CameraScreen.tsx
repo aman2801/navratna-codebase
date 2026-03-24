@@ -394,10 +394,23 @@ export function CameraScreen() {
             {/* Camera viewfinder */}
             <View style={styles.viewfinder}>
                 {isAdditionalTab ? (
-                    /* Additional photos — multi-capture view */
-                    <View style={styles.additionalView}>
-                        {additionalPhotos.length > 0 ? (
-                            <>
+                    /* Additional photos — live camera with thumbnail overlay */
+                    <>
+                        <CameraView
+                            ref={cameraRef}
+                            style={styles.camera}
+                            facing={facing}
+                            onCameraReady={() => setCameraReady(true)}
+                        >
+                            {/* Guide overlay */}
+                            <View style={styles.guideOverlay}>
+                                <Ionicons name="add-circle-outline" size={36} color="rgba(255,255,255,0.4)" />
+                                <Text style={styles.guideText}>Additional Photo</Text>
+                            </View>
+                        </CameraView>
+                        {/* Thumbnail strip overlay for captured additional photos */}
+                        {additionalPhotos.length > 0 && (
+                            <View style={styles.additionalOverlay}>
                                 <ScrollView
                                     horizontal
                                     showsHorizontalScrollIndicator={false}
@@ -416,18 +429,11 @@ export function CameraScreen() {
                                     ))}
                                 </ScrollView>
                                 <Text style={styles.additionalCount}>
-                                    {additionalPhotos.length} additional photo{additionalPhotos.length !== 1 ? 's' : ''} captured
+                                    {additionalPhotos.length} photo{additionalPhotos.length !== 1 ? 's' : ''}
                                 </Text>
-                                <Text style={styles.guideHint}>Tap the capture button to add more</Text>
-                            </>
-                        ) : (
-                            <>
-                                <Ionicons name="add-circle-outline" size={48} color="rgba(255,255,255,0.3)" />
-                                <Text style={styles.guideText}>Capture Additional Photos</Text>
-                                <Text style={styles.guideHint}>Take one or more extra photos of the salon</Text>
-                            </>
+                            </View>
                         )}
-                    </View>
+                    </>
                 ) : currentPhoto ? (
                     /* Captured preview for this slot */
                     <View style={styles.capturedPreview}>
@@ -694,13 +700,14 @@ const styles = StyleSheet.create({
     geoTagText: { ...Typography.caption, color: Colors.white, fontSize: 9 },
 
     // Additional photos
-    additionalView: {
-        flex: 1,
-        justifyContent: 'center',
+    additionalOverlay: {
+        position: 'absolute',
+        bottom: 0,
+        left: 0,
+        right: 0,
+        backgroundColor: 'rgba(0,0,0,0.6)',
+        paddingVertical: Spacing.sm,
         alignItems: 'center',
-        gap: Spacing.md,
-        width: '100%',
-        paddingHorizontal: Spacing.md,
     },
     additionalStrip: {
         flexDirection: 'row',

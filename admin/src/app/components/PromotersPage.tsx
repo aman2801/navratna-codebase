@@ -390,10 +390,12 @@ function ProfileDrawer({
   promoter,
   rawId,
   onClose,
+  onEdit,
 }: {
   promoter: Promoter;
   rawId: string;
   onClose: () => void;
+  onEdit: () => void;
 }) {
   const sc = statusConfig[promoter.status];
   const [stats, setStats] = useState<PromoterStats | null>(null);
@@ -601,7 +603,10 @@ function ProfileDrawer({
 
         {/* Action Buttons */}
         <div className="sticky bottom-0 bg-white border-t border-[#f0f0f0] px-5 py-4 flex items-center gap-2">
-          <button className="flex-1 flex items-center justify-center gap-2 py-2.5 bg-[#e91e63] rounded-[8px] text-white text-[13px] hover:bg-[#d81b60] cursor-pointer transition-colors">
+          <button
+            onClick={() => { onEdit(); onClose(); }}
+            className="flex-1 flex items-center justify-center gap-2 py-2.5 bg-[#e91e63] rounded-[8px] text-white text-[13px] hover:bg-[#d81b60] cursor-pointer transition-colors"
+          >
             <Pencil className="size-4" />
             Edit Details
           </button>
@@ -995,6 +1000,7 @@ export default function PromotersPage() {
           promoter={selectedPromoter.promoter}
           rawId={selectedPromoter.rawId}
           onClose={() => setSelectedPromoter(null)}
+          onEdit={() => setEditTarget({ promoter: selectedPromoter.promoter, rawId: selectedPromoter.rawId })}
         />
       )}
     </div>

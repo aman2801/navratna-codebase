@@ -25,7 +25,7 @@ router.get('/summary', async (req: Request, res: Response) => {
     ),
     queryOne<{ count: number }>(
       `SELECT COUNT(DISTINCT a.user_id) AS count FROM attendance a ${scopeJoinAttend}
-       WHERE a.attend_date = ? ${scope.clause}`,
+       WHERE a.attend_date = ? AND a.check_out_at IS NULL ${scope.clause}`,
       [today, ...scope.params]
     ),
     query<{ id: string; name: string; employeeId: string; checkInTime: string }>(
@@ -33,7 +33,7 @@ router.get('/summary', async (req: Request, res: Response) => {
               DATE_FORMAT(a2.check_in_at, '%h:%i %p') AS checkInTime
        FROM attendance a2
        JOIN users u2 ON u2.id = a2.user_id
-       WHERE a2.attend_date = ? ${scope.clause ? scope.clause.replace(/\bu\./g, 'u2.') : ''}
+       WHERE a2.attend_date = ? AND a2.check_out_at IS NULL ${scope.clause ? scope.clause.replace(/\bu\./g, 'u2.') : ''}
        ORDER BY a2.check_in_at ASC`,
       [today, ...scope.params]
     ),
@@ -50,14 +50,19 @@ router.get('/summary', async (req: Request, res: Response) => {
        ${scope.clause}`,
       scope.params
     ),
-    query<{ day: string; count: number }>(
-      `SELECT DATE_FORMAT(v.visit_date,'%a') AS day, COUNT(*) AS count
-       FROM visits v ${scopeJoin}
-       WHERE v.visit_date >= DATE_SUB(CURDATE(), INTERVAL 6 DAY)
-         AND v.status IN ('completed','synced') ${scope.clause}
-       GROUP BY v.visit_date ORDER BY v.visit_date ASC`,
-      scope.params
-    ),
+    (() => {
+      const wsd = new Date(today + 'T00:00:00+05:30');
+      wsd.setDate(wsd.getDate() - 6);
+      const ws = wsd.toISOString().split('T')[0];
+      return query<{ day: string; count: number }>(
+        `SELECT DATE_FORMAT(v.visit_date,'%a') AS day, COUNT(*) AS count
+         FROM visits v ${scopeJoin}
+         WHERE v.visit_date >= ?
+           AND v.status IN ('completed','synced') ${scope.clause}
+         GROUP BY v.visit_date ORDER BY v.visit_date ASC`,
+        [ws, ...scope.params]
+      );
+    })(),
     // Attendance breakdown: present vs late for today
     queryOne<{ presentCount: number; lateCount: number }>(
       `SELECT

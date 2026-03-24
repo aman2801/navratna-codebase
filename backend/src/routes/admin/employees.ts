@@ -4,6 +4,7 @@ import { v4 as uuidv4 } from 'uuid';
 import { query, queryOne, execute } from '../../db';
 import { auditLog } from '../../audit';
 import { getScopeFilter, isInManagerScope } from '../../middleware/scopeFilter';
+import { getCurrentMonthIST, getMonthStartIST, getTodayIST } from '../../utils/dateUtils';
 
 const router = Router();
 
@@ -16,17 +17,17 @@ router.get('/', async (req: Request, res: Response) => {
   const params: any[] = [];
   if (role) { conditions.push('u.role = ?'); params.push(role); }
 
+  const currentMonth = getCurrentMonthIST();
   const rows = await query(
     `SELECT u.id, u.employee_id, u.name, u.initials, u.role, u.phone, u.email,
             u.territory, u.daily_target, u.is_active, u.created_at, u.manager_id,
             (SELECT COUNT(*) FROM visits v2
              WHERE v2.user_id = u.id AND v2.status = 'incomplete'
-               AND YEAR(v2.visit_date) = YEAR(CURDATE())
-               AND MONTH(v2.visit_date) = MONTH(CURDATE())) AS incomplete_this_month
+               AND DATE_FORMAT(v2.visit_date, '%Y-%m') = ?) AS incomplete_this_month
      FROM users u
      WHERE ${conditions.join(' AND ')} ${scope.clause}
      ORDER BY u.name`,
-    [...params, ...scope.params]
+    [currentMonth, ...params, ...scope.params]
   );
   res.json(rows.map((u: any) => ({
     id: u.id,
@@ -49,29 +50,31 @@ router.get('/', async (req: Request, res: Response) => {
 router.get('/stats', async (req: Request, res: Response) => {
   const scope = getScopeFilter(req.user);
 
+  const monthStart = getMonthStartIST();
+  const currentMonth = getCurrentMonthIST();
   const rows = await query(
     `SELECT
        u.id,
        u.daily_target,
        u.join_date,
-       COUNT(CASE WHEN v.visit_date >= DATE_FORMAT(CURDATE(), '%Y-%m-01')
+       COUNT(CASE WHEN v.visit_date >= ?
                    AND v.status IN ('completed','synced') THEN 1 END) AS mtd_visits,
        COUNT(DISTINCT CASE WHEN v.status IN ('completed','synced') THEN v.salon_id END) AS total_salons,
        MAX(CASE WHEN v.status IN ('completed','synced') THEN v.visit_date END) AS last_active,
        ROUND(AVG(CASE WHEN v.duration_min > 0 AND v.status IN ('completed','synced')
-                       AND v.visit_date >= DATE_FORMAT(CURDATE(), '%Y-%m-01') THEN v.duration_min END)) AS avg_duration_min
+                       AND v.visit_date >= ? THEN v.duration_min END)) AS avg_duration_min,
+       (SELECT COUNT(*) FROM visit_assignments va
+        WHERE va.user_id = u.id AND DATE_FORMAT(va.assigned_date, '%Y-%m') = ?) AS mtd_assigned
      FROM users u
      LEFT JOIN visits v ON v.user_id = u.id
      WHERE u.role = 'sales_rep' AND u.is_active = 1 ${scope.clause}
      GROUP BY u.id`,
-    scope.params
+    [monthStart, monthStart, currentMonth, ...scope.params]
   );
 
-  const dayOfMonth = new Date().getDate();
-
   res.json(rows.map((r: any) => {
-    const dailyTarget = Number(r.daily_target) || 5;
-    const mtdTarget = dailyTarget * dayOfMonth;
+    const mtdAssigned = Number(r.mtd_assigned) || 0;
+    const mtdTarget = mtdAssigned;
     const mtdVisits = Number(r.mtd_visits);
     const lastDate = r.last_active;
     const joinDate = r.join_date;
@@ -79,7 +82,7 @@ router.get('/stats', async (req: Request, res: Response) => {
       userId: r.id,
       mtdVisits,
       mtdTarget,
-      completionRate: mtdTarget > 0 ? Math.min(100, Math.round((mtdVisits / mtdTarget) * 100)) : 0,
+      completionRate: mtdAssigned > 0 ? Math.round((mtdVisits / mtdAssigned) * 100) : 0,
       totalSalons: Number(r.total_salons),
       avgDurationMin: Number(r.avg_duration_min) || 0,
       lastActiveDate: lastDate
@@ -229,19 +232,20 @@ router.get('/:id/stats', async (req: Request, res: Response) => {
     res.status(403).json({ error: 'Access denied' }); return;
   }
 
-  const now = new Date();
-  const dayOfMonth = now.getDate();
-  const dailyTarget = Number(user.daily_target) || 5;
-  const mtdTarget = dailyTarget * dayOfMonth;
+  const currentMonth = getCurrentMonthIST();
+  const todayIST = getTodayIST();
+  const weekStartDate = new Date(todayIST + 'T00:00:00+05:30');
+  weekStartDate.setDate(weekStartDate.getDate() - 6);
+  const weekStart = weekStartDate.toISOString().split('T')[0];
 
   // Run all queries in parallel
-  const [mtdRow, salonsRow, avgRow, lastActiveRow, recentVisits, weeklyRows] = await Promise.all([
+  const [mtdRow, salonsRow, avgRow, lastActiveRow, recentVisits, weeklyRows, todayCompletedRow, todayAssignedRow, mtdAssignedRow, mtdAssignmentSalonsRow] = await Promise.all([
     // MTD completed/synced visits
     queryOne<{ count: number }>(
       `SELECT COUNT(*) AS count FROM visits
        WHERE user_id = ? AND status IN ('completed','synced')
-         AND YEAR(visit_date) = YEAR(CURDATE()) AND MONTH(visit_date) = MONTH(CURDATE())`,
-      [id]
+         AND DATE_FORMAT(visit_date, '%Y-%m') = ?`,
+      [id, currentMonth]
     ),
     // Total distinct salons
     queryOne<{ count: number }>(
@@ -253,8 +257,8 @@ router.get('/:id/stats', async (req: Request, res: Response) => {
     queryOne<{ avg: number | null }>(
       `SELECT ROUND(AVG(duration_min)) AS avg FROM visits
        WHERE user_id = ? AND status IN ('completed','synced') AND duration_min IS NOT NULL
-         AND YEAR(visit_date) = YEAR(CURDATE()) AND MONTH(visit_date) = MONTH(CURDATE())`,
-      [id]
+         AND DATE_FORMAT(visit_date, '%Y-%m') = ?`,
+      [id, currentMonth]
     ),
     // Last active date
     queryOne<{ last_date: any }>(
@@ -278,15 +282,44 @@ router.get('/:id/stats', async (req: Request, res: Response) => {
       `SELECT v.visit_date, COUNT(*) AS count
        FROM visits v
        WHERE v.user_id = ? AND v.status IN ('completed','synced')
-         AND v.visit_date >= DATE_SUB(CURDATE(), INTERVAL 6 DAY)
+         AND v.visit_date >= ?
        GROUP BY v.visit_date
        ORDER BY v.visit_date ASC`,
-      [id]
+      [id, weekStart]
+    ),
+    // Today's completed visits
+    queryOne<{ count: number }>(
+      `SELECT COUNT(*) AS count FROM visits
+       WHERE user_id = ? AND status IN ('completed','synced')
+         AND visit_date = ?`,
+      [id, todayIST]
+    ),
+    // Today's assignments
+    queryOne<{ count: number }>(
+      `SELECT COUNT(*) AS count FROM visit_assignments
+       WHERE user_id = ? AND assigned_date = ?`,
+      [id, todayIST]
+    ),
+    // MTD assignments (actual target)
+    queryOne<{ count: number }>(
+      `SELECT COUNT(*) AS count FROM visit_assignments
+       WHERE user_id = ? AND DATE_FORMAT(assigned_date, '%Y-%m') = ?`,
+      [id, currentMonth]
+    ),
+    // MTD distinct salons from assignments
+    queryOne<{ count: number }>(
+      `SELECT COUNT(DISTINCT salon_id) AS count FROM visit_assignments
+       WHERE user_id = ? AND DATE_FORMAT(assigned_date, '%Y-%m') = ?`,
+      [id, currentMonth]
     ),
   ]);
 
   const mtdVisits = mtdRow?.count ?? 0;
-  const completionRate = mtdTarget > 0 ? Math.min(100, Math.round((mtdVisits / mtdTarget) * 100)) : 0;
+  const mtdAssigned = mtdAssignedRow?.count ?? 0;
+  const mtdTarget = mtdAssigned;
+  const todayCompleted = todayCompletedRow?.count ?? 0;
+  const todayAssigned = todayAssignedRow?.count ?? 0;
+  const completionRate = mtdAssigned > 0 ? Math.round((mtdVisits / mtdAssigned) * 100) : 0;
 
   // Build weeklyData with all 7 days (fill gaps with 0)
   const weeklyMap = new Map<string, number>();
@@ -297,7 +330,7 @@ router.get('/:id/stats', async (req: Request, res: Response) => {
   const dayNames = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
   const weeklyData: { day: string; date: string; visits: number }[] = [];
   for (let i = 6; i >= 0; i--) {
-    const d = new Date();
+    const d = new Date(todayIST + 'T12:00:00+05:30'); // IST noon to avoid date boundary issues
     d.setDate(d.getDate() - i);
     const dateStr = d.toISOString().split('T')[0];
     weeklyData.push({
@@ -314,7 +347,9 @@ router.get('/:id/stats', async (req: Request, res: Response) => {
     mtdVisits,
     mtdTarget,
     completionRate,
-    totalSalons: salonsRow?.count ?? 0,
+    todayCompleted,
+    todayAssigned,
+    totalSalons: mtdAssignmentSalonsRow?.count ?? 0,
     avgDurationMin: avgRow?.avg ?? 0,
     lastActiveDate: lastDate
       ? (lastDate instanceof Date ? lastDate.toISOString().split('T')[0] : lastDate)
